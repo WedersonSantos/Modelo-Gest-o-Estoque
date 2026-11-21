@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getActor, assertSameOrigin } from "@/shared/lib/auth";
-import { errorResponse, assert } from "@/shared/lib/errors";
+import { errorResponse } from "@/shared/lib/errors";
+import { COMMAND_BODY_LIMIT, readJsonBody } from "@/shared/lib/request-body";
 import type { Actor } from "@/shared/types/actor";
 import * as inventory from "@/modules/inventory";
 import * as purchasing from "@/modules/purchasing";
@@ -20,4 +21,4 @@ const commands:Record<string,(actor:Actor,input:unknown)=>Promise<unknown>>={
  createUser:(a,p)=>settings.createUser(a,p),createCategory:(a,p)=>settings.createCategory(a,p),createFinancialCategory:(a,p)=>settings.createFinancialCategory(a,p)
 };
 const bodySchema=z.object({command:z.string().refine(c=>Object.hasOwn(commands,c),"Ação desconhecida."),payload:z.unknown()});
-export async function POST(request:Request){try{assertSameOrigin(request);const actor=await getActor();const raw=await request.text();assert(raw.length<=2_100_000,"Solicitação muito grande.",413);const {command,payload}=bodySchema.parse(JSON.parse(raw));const result=await commands[command](actor,payload);return Response.json({ok:true,result});}catch(e){return errorResponse(e);}}
+export async function POST(request:Request){try{assertSameOrigin(request);const actor=await getActor();const {command,payload}=bodySchema.parse(await readJsonBody(request,COMMAND_BODY_LIMIT));const result=await commands[command](actor,payload);return Response.json({ok:true,result});}catch(e){return errorResponse(e);}}
