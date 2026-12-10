@@ -1,4 +1,4 @@
-# Mesa — Gestão operacional e financeira
+# Passa Prato — Gestão operacional e financeira
 
 V1 funcional para restaurante familiar: estoque → lista → cotação → aprovação → pedido → recebimento → conta a pagar. Nome e dados de demonstração fictícios. Interface em português, responsiva, com isolamento entre organizações.
 
