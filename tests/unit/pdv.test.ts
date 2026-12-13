@@ -281,6 +281,18 @@ describe("openCashSession", () => {
     await expect(openCashSession(adminActor, { openingBalance: "50.00" })).resolves.toBeDefined();
     expect(db.audit).toHaveBeenCalledWith(expect.anything(), adminActor, "CASH_SESSION_OPENED", "CashSession", expect.any(String), expect.any(Object));
   });
+
+  it("inicializa expectedBalance com openingBalance quando openingBalance > 0 — S4a", async () => {
+    const tx = makeTx();
+    tx.cashSession.findFirst = vi.fn().mockResolvedValue(null);
+    const createMock = vi.fn().mockResolvedValue(makeSession({ expectedBalance: new Prisma.Decimal("75.00"), openingBalance: new Prisma.Decimal("75.00") }));
+    tx.cashSession.create = createMock;
+    db.transaction.mockImplementation((fn: (tx: unknown) => unknown) => fn(tx));
+    await openCashSession(adminActor, { openingBalance: "75.00" });
+    expect(createMock).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ expectedBalance: money("75.00") }),
+    }));
+  });
 });
 
 // ---------------------------------------------------------------------------

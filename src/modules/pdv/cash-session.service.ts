@@ -56,6 +56,7 @@ export async function openCashSession(actor: Actor, input: unknown) {
         organizationId: actor.organizationId,
         openedById: actor.userId,
         openingBalance: money(d.openingBalance),
+        expectedBalance: money(d.openingBalance),
         notes: d.notes,
       },
     });
