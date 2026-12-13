@@ -4,7 +4,7 @@ import type { Actor } from "@/shared/types/actor";
 import { getPublicMenuBySlug, updatePublicMenuSettings } from "@/modules/menu-public/menu-public.service";
 import { saveRecipeIngredient, removeRecipeIngredient } from "@/modules/menu-public/recipe.service";
 import { payOrder } from "@/modules/pdv/payment.service";
-import { getOperationalReport } from "@/modules/reports/reports.service";
+import { getOperationalReport, parseRange } from "@/modules/reports/reports.service";
 
 // ---------------------------------------------------------------------------
 // Persistence mocks
@@ -341,5 +341,32 @@ describe("getOperationalReport", () => {
     expect(db.groupByOrder).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ organizationId: "org-1" }),
     }));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// parseRange — fuso America/Sao_Paulo (F3a ajuste 3)
+// ---------------------------------------------------------------------------
+describe("parseRange — fuso America/Sao_Paulo", () => {
+  it("interpreta '2026-12-13' a '2026-12-13' como UTC 03:00 → 02:59:59.999 do dia seguinte", () => {
+    const { fromDate, toDate } = parseRange("2026-12-13", "2026-12-13");
+    // from: 2026-12-13T00:00:00 BRT = 2026-12-13T03:00:00.000Z
+    expect(fromDate.toISOString()).toBe("2026-12-13T03:00:00.000Z");
+    // to:   2026-12-13T23:59:59.999 BRT = 2026-12-14T02:59:59.999Z
+    expect(toDate.toISOString()).toBe("2026-12-14T02:59:59.999Z");
+  });
+
+  it("cobre vendas realizadas às 22h BRT (01:00Z do dia seguinte)", () => {
+    const { fromDate, toDate } = parseRange("2026-12-13", "2026-12-13");
+    // 22:00 BRT = 2026-12-14T01:00:00.000Z — deve estar dentro do range
+    const sale22hBRT = new Date("2026-12-14T01:00:00.000Z");
+    expect(sale22hBRT >= fromDate && sale22hBRT <= toDate).toBe(true);
+  });
+
+  it("não cobre vendas de 2026-12-14 às 00:00 BRT (03:00Z)", () => {
+    const { toDate } = parseRange("2026-12-13", "2026-12-13");
+    // 00:00 BRT do dia 14 = 2026-12-14T03:00:00.000Z — deve estar fora do range
+    const nextDay = new Date("2026-12-14T03:00:00.000Z");
+    expect(nextDay > toDate).toBe(true);
   });
 });

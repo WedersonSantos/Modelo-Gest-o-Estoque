@@ -5,13 +5,27 @@ const REPORT_ROLES = ["OWNER", "ADMIN", "OPERATOR", "VIEWER"] as const;
 
 const dateRe = /^\d{4}-\d{2}-\d{2}$/;
 
-function parseRange(from: string | null, to: string | null) {
-  const toDate = to && dateRe.test(to) ? new Date(`${to}T23:59:59.999Z`) : new Date();
-  const fromDate =
-    from && dateRe.test(from)
-      ? new Date(`${from}T00:00:00.000Z`)
-      : new Date(toDate.getTime() - 30 * 24 * 60 * 60 * 1000);
-  return { fromDate, toDate };
+// Builds UTC Date from a YYYY-MM-DD string interpreted as America/Sao_Paulo (-03:00).
+// "2026-12-13" → from: 2026-12-13T03:00:00.000Z, to: 2026-12-14T02:59:59.999Z
+function toSPUtc(date: string, end: boolean): Date {
+  const offset = end ? "T23:59:59.999-03:00" : "T00:00:00.000-03:00";
+  return new Date(`${date}${offset}`);
+}
+
+function todaySP(): string {
+  return new Date()
+    .toLocaleString("sv-SE", { timeZone: "America/Sao_Paulo" })
+    .slice(0, 10);
+}
+
+export function parseRange(from: string | null, to: string | null) {
+  const toStr = to && dateRe.test(to) ? to : todaySP();
+  const fromStr = from && dateRe.test(from)
+    ? from
+    : new Date(toSPUtc(toStr, true).getTime() - 30 * 24 * 60 * 60 * 1000)
+        .toLocaleString("sv-SE", { timeZone: "America/Sao_Paulo" })
+        .slice(0, 10);
+  return { fromDate: toSPUtc(fromStr, false), toDate: toSPUtc(toStr, true) };
 }
 
 export async function getOperationalReport(actor: Actor, from: string | null, to: string | null) {
