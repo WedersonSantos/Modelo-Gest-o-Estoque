@@ -1,11 +1,14 @@
 "use client";
 import "./operational.css";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { PageHeader } from "@/shared/components/design-system";
 import { Button } from "@/shared/components/ui/button";
 import { currency } from "@/shared/components/display";
 import { executeCommand } from "@/shared/components/command-form";
+import { OfflinePdv } from "./offline-pdv";
+import type { OfflineSnapshot } from "@/shared/lib/offline-queue";
 import type { getOperationalData } from "../operational-query";
 
 type Data = Awaited<ReturnType<typeof getOperationalData>>;
@@ -14,13 +17,14 @@ type Payment = { method: Method; amount: string; receivedAmount: string };
 const methods: { value: Method; label: string }[] = [{ value: "CASH", label: "Dinheiro" }, { value: "CREDIT", label: "Crédito" }, { value: "DEBIT", label: "Débito" }, { value: "PIX", label: "PIX" }];
 const cents = (value: string | number) => Math.round(Number(value) * 100);
 const amount = (value: number) => (value / 100).toFixed(2);
-export function PdvView({ data, initialTableId, initialOrderId }: { data: Data; initialTableId: string; initialOrderId: string }) {
+export function OnlinePdvView({ data, initialTableId, initialOrderId }: { data: Data; initialTableId: string; initialOrderId: string }) {
   const router = useRouter();
   const [type, setType] = useState("TABLE");
   const [tableId, setTableId] = useState(initialTableId);
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState<{ menuItemId: string; quantity: number; notes: string }[]>([]);
   const [selectedOrder, setSelectedOrder] = useState(initialOrderId);
+  const [paidOrderId,setPaidOrderId]=useState("");
   const [mode, setMode] = useState<"single" | "equal" | "custom">("single");
   const [parts, setParts] = useState(2);
   const [payments, setPayments] = useState<Payment[]>([{ method: "PIX", amount: "", receivedAmount: "" }]);
@@ -57,12 +61,12 @@ export function PdvView({ data, initialTableId, initialOrderId }: { data: Data; 
       if (active.some(p => p.method === "CASH" && (!p.receivedAmount || cents(p.receivedAmount) < cents(p.amount)))) throw new Error("Informe um valor recebido igual ou maior que a parcela em dinheiro.");
       const response = await executeCommand("payOrder", { orderId: order.id, cashSessionId, payments: payload });
       setMessage(response.result.idempotent ? "Este pedido já estava pago. Nenhum pagamento foi duplicado." : "Pagamento registrado. Pedido e mesa atualizados.");
-      setSelectedOrder(""); router.refresh();
+      setPaidOrderId(order.id); setSelectedOrder(""); router.refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "Falha no pagamento."); }
     finally { setBusy(false); }
   }
   return <div className="operational-page"><PageHeader title="PDV ágil" description="Lance pedidos e receba pagamentos do atendimento." />
-    {error && <p role="alert" className="form-error">{error}</p>}{message && <p role="status" className="form-success">{message}</p>}
+    {error && <p role="alert" className="form-error">{error}</p>}{message && <p role="status" className="form-success">{message}</p>}{paidOrderId&&<Button asChild variant="outline"><Link href={`/fiscal-saida?order=${encodeURIComponent(paidOrderId)}`}>Emitir NFC-e do pedido pago</Link></Button>}
     <div className="pdv-layout"><form className="operational-panel" onSubmit={sendOrder}><h2>Novo pedido</h2>
       <label className="field">Atendimento<select value={type} onChange={e => setType(e.target.value)}><option value="TABLE">Mesa</option><option value="TAKEAWAY">Balcão</option><option value="DELIVERY">Delivery</option></select></label>
       {type === "TABLE" && <label className="field">Mesa<select required value={tableId} onChange={e => setTableId(e.target.value)}><option value="">Selecione</option>{data.tables.map(t => <option key={t.id} value={t.id}>Mesa {t.number} · {t.label ?? "sem nome"}</option>)}</select></label>}
@@ -81,4 +85,8 @@ export function PdvView({ data, initialTableId, initialOrderId }: { data: Data; 
         <Button type="submit" disabled={busy || !cashSessionId}>Confirmar pagamento</Button></>}
     </form></div>
   </div>;
+}
+
+export function PdvView({ data, organizationId, snapshot, initialTableId, initialOrderId }: { data: Data; organizationId: string; snapshot: OfflineSnapshot; initialTableId: string; initialOrderId: string }) {
+  return <OfflinePdv organizationId={organizationId} snapshot={snapshot}><OnlinePdvView data={data} initialTableId={initialTableId} initialOrderId={initialOrderId} /></OfflinePdv>;
 }
