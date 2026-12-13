@@ -7,10 +7,10 @@ export async function POST(
 ) {
   try {
     const { integrationId } = await params;
-    const rawBody = await request.text();
+    const rawBodyBuffer = Buffer.from(await request.arrayBuffer());
     const result = await processDeliveryWebhook(
       integrationId,
-      rawBody,
+      rawBodyBuffer,
       request.headers.get("x-webhook-timestamp"),
       request.headers.get("x-webhook-signature"),
     );

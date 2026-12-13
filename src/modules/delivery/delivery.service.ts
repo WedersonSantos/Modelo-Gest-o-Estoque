@@ -187,9 +187,23 @@ export async function transitionDeliveryStatus(actor: Actor, input: unknown) {
 // ---------------------------------------------------------------------------
 // processWebhook — called by the route handler with raw body
 // ---------------------------------------------------------------------------
+const webhookPayloadSchema = z.object({
+  externalOrderId: z.string().trim().min(1).max(120),
+  deliveryFee: z.string().regex(/^\d{1,10}(\.\d{1,2})?$/).optional(),
+  deliveryAddressSnapshot: z.string().trim().max(500).optional(),
+  customerName: z.string().trim().max(120).optional(),
+  notes: z.string().trim().max(500).optional(),
+  items: z.array(z.object({
+    menuItemId: z.string().min(1).optional(),
+    name: z.string().trim().min(1).max(200),
+    quantity: z.number().int().min(1).max(999),
+    unitPrice: z.string().regex(/^\d{1,10}(\.\d{1,2})?$/),
+  })).min(1).max(100),
+});
+
 export async function processDeliveryWebhook(
   integrationId: string,
-  rawBody: string,
+  rawBodyBuffer: Buffer,
   timestampHeader: string | null,
   signatureHeader: string | null,
 ) {
@@ -206,71 +220,95 @@ export async function processDeliveryWebhook(
     throw new DomainError("Timestamp do webhook expirado ou ausente.", 401);
   }
 
-  // HMAC-SHA256 verification
+  // HMAC-SHA256 over raw bytes — fix #4: compute over Buffer concat
   const secret = decrypt(integration.webhookSecretEncrypted);
-  const expected = createHmac("sha256", secret).update(`${ts}.${rawBody}`).digest();
+  const prefixBuf = Buffer.from(`${ts}.`);
+  const expected = createHmac("sha256", secret).update(Buffer.concat([prefixBuf, rawBodyBuffer])).digest();
   const sig = signatureHeader ?? "";
   let sigBuf: Buffer;
   try { sigBuf = Buffer.from(sig, "hex"); } catch { sigBuf = Buffer.alloc(0); }
   const valid = sigBuf.length === expected.length && timingSafeEqual(sigBuf, expected);
-  if (!valid) {
-    throw new DomainError("Assinatura do webhook inválida.", 401);
-  }
+  if (!valid) throw new DomainError("Assinatura do webhook inválida.", 401);
 
-  // Parse payload
-  const payload = JSON.parse(rawBody) as {
-    externalOrderId?: string;
-    deliveryFee?: string;
-    deliveryAddressSnapshot?: string;
-    customerName?: string;
-    notes?: string;
-    items?: { name: string; quantity: number; unitPrice: string }[];
-  };
-
+  // Parse payload (after HMAC validated) — fix #3: externalOrderId obrigatório
+  const rawBodyStr = rawBodyBuffer.toString("utf8");
+  const payload = webhookPayloadSchema.parse(JSON.parse(rawBodyStr));
+  const { externalOrderId } = payload;
   const channel = integration.channel;
-  const externalOrderId = payload.externalOrderId ?? null;
 
-  // Idempotency by (organizationId, channel, externalOrderId)
-  if (externalOrderId) {
-    const existing = await prisma.order.findFirst({
-      where: { organizationId: integration.organizationId, deliveryChannel: channel, externalOrderId },
-    });
-    if (existing) return { idempotent: true, orderId: existing.id };
-  }
-
-  // Create order
+  // Fix #3: idempotência dentro da transação, capturando P2002
   return transaction(async (tx) => {
+    // Fix #1: buscar usuário ativo OWNER/ADMIN da organização para createdBy
+    const systemUser = await tx.user.findFirst({
+      where: { organizationId: integration.organizationId, active: true, role: { in: ["OWNER", "ADMIN"] } },
+      orderBy: { createdAt: "asc" },
+      select: { id: true },
+    });
+    if (!systemUser) throw new DomainError("Organização sem usuário ativo para criação do pedido.", 422);
+
     const org = await tx.organization.update({
       where: { id: integration.organizationId },
       data: { nextOrderNumber: { increment: 1 } },
       select: { nextOrderNumber: true },
     });
 
-    const fee = payload.deliveryFee ? money(payload.deliveryFee) : dec(0);
-    const items = (payload.items ?? []).map((i) => ({
-      name: i.name,
-      quantity: i.quantity,
-      unitPrice: money(i.unitPrice),
-      totalPrice: money(money(i.unitPrice).mul(i.quantity)),
-    }));
-    const itemsTotal = items.reduce((s, i) => s.plus(i.totalPrice), dec(0));
+    // Fix #2: resolver itens por menuItemId ou nome (case-insensitive)
+    const menuItemIds = payload.items.filter((i) => i.menuItemId).map((i) => i.menuItemId!);
+    const menuByIds = menuItemIds.length > 0
+      ? await tx.menuItem.findMany({ where: { organizationId: integration.organizationId, id: { in: menuItemIds }, active: true } })
+      : [];
+    const menuAll = await tx.menuItem.findMany({ where: { organizationId: integration.organizationId, active: true } });
 
-    const order = await tx.order.create({
-      data: {
+    const resolvedItems = payload.items.map((i) => {
+      let menuItem = i.menuItemId ? menuByIds.find((m) => m.id === i.menuItemId) : undefined;
+      if (!menuItem) {
+        const nameLower = i.name.toLowerCase();
+        menuItem = menuAll.find((m) => m.name.toLowerCase() === nameLower);
+      }
+      if (!menuItem) throw new DomainError(`Item "${i.name}" não encontrado no cardápio da organização.`, 400);
+      return {
         organizationId: integration.organizationId,
-        number: org.nextOrderNumber,
-        type: "DELIVERY",
-        deliveryChannel: channel,
-        externalOrderId,
-        deliveryStatus: "PENDING_ACCEPTANCE",
-        deliveryFee: fee,
-        deliveryAddressSnapshot: payload.deliveryAddressSnapshot ?? null,
-        customerName: payload.customerName ?? null,
-        notes: payload.notes ?? null,
-        createdBy: integration.organizationId,
-        total: itemsTotal.plus(fee),
-      },
+        name: menuItem.name,
+        menuItemId: menuItem.id,
+        quantity: i.quantity,
+        unitPrice: menuItem.price,
+        totalPrice: money(menuItem.price.mul(i.quantity)),
+        notes: null as string | null,
+      };
     });
-    return { idempotent: false, orderId: order.id };
+
+    const fee = payload.deliveryFee ? money(payload.deliveryFee) : dec(0);
+    const itemsTotal = resolvedItems.reduce((s, i) => s.plus(i.totalPrice), dec(0));
+
+    try {
+      const order = await tx.order.create({
+        data: {
+          organizationId: integration.organizationId,
+          number: org.nextOrderNumber,
+          type: "DELIVERY",
+          deliveryChannel: channel,
+          externalOrderId,
+          deliveryStatus: "PENDING_ACCEPTANCE",
+          deliveryFee: fee,
+          deliveryAddressSnapshot: payload.deliveryAddressSnapshot ?? null,
+          customerName: payload.customerName ?? null,
+          notes: payload.notes ?? null,
+          createdBy: systemUser.id,
+          total: itemsTotal.plus(fee),
+        },
+      });
+      await tx.orderItem.createMany({ data: resolvedItems.map((i) => ({ ...i, orderId: order.id })) });
+      return { idempotent: false, orderId: order.id };
+    } catch (err) {
+      // P2002 = unique constraint violation on (organizationId, deliveryChannel, externalOrderId)
+      if ((err as { code?: string }).code === "P2002") {
+        const existing = await tx.order.findFirst({
+          where: { organizationId: integration.organizationId, deliveryChannel: channel, externalOrderId },
+          select: { id: true },
+        });
+        if (existing) return { idempotent: true, orderId: existing.id };
+      }
+      throw err;
+    }
   });
 }

@@ -30,6 +30,7 @@ const db = vi.hoisted(() => ({
   findIntegration: vi.fn(),
   findOrderDelivery: vi.fn(),
   updateOrder: vi.fn(),
+  findUser: vi.fn(),
 }));
 
 vi.mock("@/shared/lib/auth", async () => await import("@/shared/lib/permissions"));
@@ -67,6 +68,7 @@ function makeTx() {
     product: { update: vi.fn().mockResolvedValue({}) },
     fiscalConfig: { findUnique: db.findFiscalConfig, update: db.updateFiscalConfig },
     fiscalEmission: { findFirst: db.findFiscalEmission, create: db.createFiscalEmission },
+    user: { findFirst: db.findUser },
   };
 }
 
@@ -272,70 +274,97 @@ describe("cancelFiscalEmission", () => {
 // Webhook delivery
 // ---------------------------------------------------------------------------
 function makeSecret() { return randomBytes(32).toString("hex"); }
-function makeSignature(secret: string, timestamp: number, body: string) {
-  return createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex");
+// HMAC now computed over Buffer bytes (fix #4)
+function makeSignatureBuffer(secret: string, timestamp: number, bodyBuf: Buffer) {
+  const prefix = Buffer.from(`${timestamp}.`);
+  return createHmac("sha256", secret).update(Buffer.concat([prefix, bodyBuf])).digest("hex");
 }
 
 describe("processDeliveryWebhook", () => {
-  const body = JSON.stringify({ externalOrderId: "ext-1", items: [], deliveryFee: "5.00" });
+  // externalOrderId é obrigatório (fix #3); items com name obrigatório (fix #2)
+  const validPayload = { externalOrderId: "ext-1", deliveryFee: "5.00", items: [{ name: "Prato A", quantity: 1, unitPrice: "30.00" }] };
+  const bodyBuf = Buffer.from(JSON.stringify(validPayload));
+
+  function makeIntegration(secret: string) {
+    return { id: "int-1", channel: "IFOOD", enabled: true, organizationId: "org-1", webhookSecretEncrypted: `enc:${secret}` };
+  }
 
   it("rejeita quando timestamp expirado (> 5 min)", async () => {
-    db.findIntegration.mockResolvedValue({
-      id: "int-1", channel: "IFOOD", enabled: true, organizationId: "org-1",
-      webhookSecretEncrypted: `enc:${makeSecret()}`,
-    });
+    db.findIntegration.mockResolvedValue(makeIntegration(makeSecret()));
     const expiredTs = Date.now() - 6 * 60 * 1000;
-    await expect(processDeliveryWebhook("int-1", body, String(expiredTs), "sig"))
+    await expect(processDeliveryWebhook("int-1", bodyBuf, String(expiredTs), "sig"))
       .rejects.toMatchObject({ status: 401 });
   });
 
   it("rejeita assinatura HMAC inválida", async () => {
     const secret = makeSecret();
-    db.findIntegration.mockResolvedValue({
-      id: "int-1", channel: "IFOOD", enabled: true, organizationId: "org-1",
-      webhookSecretEncrypted: `enc:${secret}`,
-    });
+    db.findIntegration.mockResolvedValue(makeIntegration(secret));
     const ts = Date.now();
-    await expect(processDeliveryWebhook("int-1", body, String(ts), "invalidsig"))
+    await expect(processDeliveryWebhook("int-1", bodyBuf, String(ts), "invalidsig"))
       .rejects.toMatchObject({ status: 401 });
   });
 
-  it("retorna idempotente se externalOrderId já existe", async () => {
+  it("retorna idempotente se P2002 (externalOrderId duplicado)", async () => {
     const secret = makeSecret();
     const ts = Date.now();
-    const sig = makeSignature(secret, ts, body);
-    db.findIntegration.mockResolvedValue({
-      id: "int-1", channel: "IFOOD", enabled: true, organizationId: "org-1",
-      webhookSecretEncrypted: `enc:${secret}`,
-    });
-    db.findOrderDelivery.mockResolvedValue({ id: "order-existing" });
+    const sig = makeSignatureBuffer(secret, ts, bodyBuf);
+    db.findIntegration.mockResolvedValue(makeIntegration(secret));
+    // Simula P2002 no create e tx.order.findFirst retorna pedido existente (fix #3)
+    db.createOrder.mockRejectedValue({ code: "P2002" });
+    db.findOrder.mockResolvedValue({ id: "order-existing" }); // tx.order.findFirst no catch
+    db.findManyMenuItem.mockResolvedValue([{ id: "mi-1", name: "Prato A", price: new Prisma.Decimal("30.00"), active: true, organizationId: "org-1" }]);
+    db.findUser.mockResolvedValue({ id: "u-sys", organizationId: "org-1" }); // systemUser
 
-    const result = await processDeliveryWebhook("int-1", body, String(ts), sig);
+    const result = await processDeliveryWebhook("int-1", bodyBuf, String(ts), sig);
     expect(result.idempotent).toBe(true);
     expect(result.orderId).toBe("order-existing");
   });
 
-  it("cria pedido com HMAC válido", async () => {
+  it("cria pedido com HMAC válido sobre Buffer (fix #4)", async () => {
     const secret = makeSecret();
     const ts = Date.now();
-    const sig = makeSignature(secret, ts, body);
-    db.findIntegration.mockResolvedValue({
-      id: "int-1", channel: "IFOOD", enabled: true, organizationId: "org-1",
-      webhookSecretEncrypted: `enc:${secret}`,
-    });
-    db.findOrderDelivery.mockResolvedValue(null);
+    const sig = makeSignatureBuffer(secret, ts, bodyBuf);
+    db.findIntegration.mockResolvedValue(makeIntegration(secret));
+    db.findUser.mockResolvedValue({ id: "u-sys", organizationId: "org-1" }); // systemUser (fix #1)
+    db.findManyMenuItem.mockResolvedValue([{ id: "mi-1", name: "Prato A", price: new Prisma.Decimal("30.00"), active: true, organizationId: "org-1" }]);
     db.createOrder.mockResolvedValue({ id: "order-new" });
+    db.createManyOrderItem.mockResolvedValue({ count: 1 });
     db.updateOrg.mockResolvedValue({ nextOrderNumber: 42 });
 
-    const result = await processDeliveryWebhook("int-1", body, String(ts), sig);
+    const result = await processDeliveryWebhook("int-1", bodyBuf, String(ts), sig);
     expect(result.idempotent).toBe(false);
-    expect(db.createOrder).toHaveBeenCalled();
+    expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ externalOrderId: "ext-1", createdBy: "u-sys" }),
+    }));
+    // Fix #2: OrderItem persistido
+    expect(db.createManyOrderItem).toHaveBeenCalled();
+  });
+
+  it("rejeita quando externalOrderId ausente (fix #3)", async () => {
+    const secret = makeSecret();
+    const ts = Date.now();
+    const noExtBuf = Buffer.from(JSON.stringify({ items: [{ name: "Prato A", quantity: 1, unitPrice: "30.00" }] }));
+    const sig = makeSignatureBuffer(secret, ts, noExtBuf);
+    db.findIntegration.mockResolvedValue(makeIntegration(secret));
+    await expect(processDeliveryWebhook("int-1", noExtBuf, String(ts), sig))
+      .rejects.toThrow();
   });
 
   it("rejeita integração desabilitada (404)", async () => {
     db.findIntegration.mockResolvedValue(null);
-    await expect(processDeliveryWebhook("int-x", body, String(Date.now()), "sig"))
+    await expect(processDeliveryWebhook("int-x", bodyBuf, String(Date.now()), "sig"))
       .rejects.toMatchObject({ status: 404 });
+  });
+
+  it("rejeita quando item não encontrado no cardápio", async () => {
+    const secret = makeSecret();
+    const ts = Date.now();
+    const sig = makeSignatureBuffer(secret, ts, bodyBuf);
+    db.findIntegration.mockResolvedValue(makeIntegration(secret));
+    db.findUser.mockResolvedValue({ id: "u-sys", organizationId: "org-1" }); // systemUser
+    db.findManyMenuItem.mockResolvedValue([]); // cardápio vazio
+    await expect(processDeliveryWebhook("int-1", bodyBuf, String(ts), sig))
+      .rejects.toMatchObject({ status: 400 });
   });
 });
 
