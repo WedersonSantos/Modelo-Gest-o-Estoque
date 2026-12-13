@@ -4,7 +4,7 @@ import { transaction } from "@/shared/lib/prisma";
 import { type Actor, assertRole } from "@/shared/lib/auth";
 import { assert, DomainError } from "@/shared/lib/errors";
 import { audit } from "@/shared/lib/audit";
-import { money, dec } from "@/shared/lib/money";
+import { money, dec, quantity as qty } from "@/shared/lib/money";
 import { validatePaymentsSum, calculateChange, PDV_ROLES } from "./pdv.rules";
 import { financeRepository } from "@/modules/finance/repositories/financial-entry.repository";
 
@@ -34,7 +34,7 @@ export async function payOrder(actor: Actor, input: unknown) {
   return transaction(async (tx) => {
     const order = await tx.order.findFirst({
       where: { id: d.orderId, organizationId: actor.organizationId },
-      include: { payments: true },
+      include: { payments: true, items: { select: { menuItemId: true, quantity: true } } },
     });
     assert(order, "Pedido não encontrado.", 404);
     if (order.status === "CANCELED") throw new DomainError("Não é possível pagar um pedido cancelado.", 409);
@@ -139,6 +139,76 @@ export async function payOrder(actor: Actor, input: unknown) {
       total: order.total.toString(),
       methods: d.payments.map((p) => p.method),
     });
+
+    // Stock deduction — idempotent via stockDeductedAt
+    if (!order.stockDeductedAt) {
+      const menuItemIds = [...new Set(order.items.map((i) => i.menuItemId))];
+      const ingredients = await tx.menuItemIngredient.findMany({
+        where: { organizationId: actor.organizationId, menuItemId: { in: menuItemIds } },
+        include: { product: { select: { id: true, name: true, currentStock: true } } },
+      });
+
+      if (ingredients.length > 0) {
+        // Aggregate consumption per productId
+        const consumption = new Map<string, { product: { id: string; name: string; currentStock: Prisma.Decimal }; total: Prisma.Decimal }>();
+        for (const ing of ingredients) {
+          const orderQty = order.items
+            .filter((oi) => oi.menuItemId === ing.menuItemId)
+            .reduce((s, oi) => s.plus(oi.quantity), dec(0));
+          const consumed = qty(ing.quantity.times(orderQty));
+          const existing = consumption.get(ing.productId);
+          if (existing) {
+            existing.total = qty(existing.total.plus(consumed));
+          } else {
+            consumption.set(ing.productId, { product: ing.product, total: consumed });
+          }
+        }
+
+        for (const [productId, { product, total }] of consumption.entries()) {
+          const stockBefore = product.currentStock;
+          const stockAfter = qty(stockBefore.minus(total));
+
+          await tx.stockMovement.create({
+            data: {
+              organizationId: actor.organizationId,
+              productId,
+              type: "CONSUMPTION",
+              direction: "OUT",
+              quantity: total,
+              unitCost: dec(0),
+              totalCost: dec(0),
+              stockBefore,
+              stockAfter,
+              referenceType: "ORDER_SALE",
+              referenceId: d.orderId,
+              createdBy: actor.userId,
+            },
+          });
+
+          await tx.product.update({
+            where: { id_organizationId: { id: productId, organizationId: actor.organizationId } },
+            data: { currentStock: stockAfter },
+          });
+
+          // R9: audit when resulting balance is negative
+          if (stockAfter.lessThan(0)) {
+            await audit(tx, actor, "STOCK_NEGATIVE_AFTER_SALE", "Product", productId, {
+              productId,
+              productName: product.name,
+              requestedQuantity: total.toFixed(4),
+              previousBalance: stockBefore.toFixed(4),
+              resultingBalance: stockAfter.toFixed(4),
+              orderId: d.orderId,
+            });
+          }
+        }
+      }
+
+      await tx.order.update({
+        where: { id_organizationId: { id: d.orderId, organizationId: actor.organizationId } },
+        data: { stockDeductedAt: now },
+      });
+    }
 
     return { idempotent: false as const, payments };
   });

@@ -15,6 +15,8 @@ import { openCashSession,closeCashSession } from "@/modules/pdv/cash-session.ser
 import { payOrder } from "@/modules/pdv/payment.service";
 import { createCustomer,updateCustomer,setCustomerActive } from "@/modules/customers/customer.service";
 import { createEmployee,updateEmployee,setEmployeeActive,saveJobRole } from "@/modules/employees/employee.service";
+import { updatePublicMenuSettings } from "@/modules/menu-public/menu-public.service";
+import { saveRecipeIngredient,removeRecipeIngredient } from "@/modules/menu-public/recipe.service";
 const commands:Record<string,(actor:Actor,input:unknown)=>Promise<unknown>>={
  createEmployee,updateEmployee,setEmployeeActive,saveJobRole,createCustomer,updateCustomer,setCustomerActive,createOrder,saveMenuItem,transitionOrder,previewFiscal,confirmFiscal,
  createProduct:(a,p)=>inventory.createProduct(a,p),updateProduct:(a,p)=>inventory.updateProduct(a,p),recordMovement:(a,p)=>inventory.recordMovement(a,p),createInventoryCount:(a,p)=>inventory.createInventoryCount(a,p),finishInventoryCount:(a,p)=>inventory.finishInventoryCount(a,p),cancelInventoryCount:(a,p)=>inventory.cancelInventoryCount(a,p),
@@ -25,6 +27,9 @@ const commands:Record<string,(actor:Actor,input:unknown)=>Promise<unknown>>={
  saveTable:(a,p)=>saveTable(a,p),updateTableStatus:(a,p)=>updateTableStatus(a,p),
  openCashSession:(a,p)=>openCashSession(a,p),closeCashSession:(a,p)=>closeCashSession(a,p),
  payOrder:(a,p)=>payOrder(a,p),
+ updatePublicMenuSettings:(a,p)=>updatePublicMenuSettings(a,p),
+ saveRecipeIngredient:(a,p)=>saveRecipeIngredient(a,p),
+ removeRecipeIngredient:(a,p)=>removeRecipeIngredient(a,p),
 };
 const bodySchema=z.object({command:z.string().refine(c=>Object.hasOwn(commands,c),"Ação desconhecida."),payload:z.unknown()});
 export async function POST(request:Request){try{assertSameOrigin(request);const actor=await getActor();const {command,payload}=bodySchema.parse(await readJsonBody(request,COMMAND_BODY_LIMIT));const result=await commands[command](actor,payload);return Response.json({ok:true,result});}catch(e){return errorResponse(e);}}

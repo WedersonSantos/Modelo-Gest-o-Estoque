@@ -91,6 +91,8 @@ enum FinancialStatus {
 model Organization {
   id                  String @id @default(cuid())
   name                String
+  slug                String? @unique
+  publicMenuEnabled   Boolean @default(false)
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
   users               User[]
@@ -127,6 +129,7 @@ model Organization {
   diningTables        DiningTable[]
   cashSessions        CashSession[]
   orderPayments       OrderPayment[]
+  menuIngredients     MenuItemIngredient[]
 }
 
 model User {
@@ -219,6 +222,7 @@ model Product {
   orderItems     PurchaseOrderItem[]
   receiptItems   GoodsReceiptItem[]
   fiscalMappings SupplierFiscalMapping[]
+  menuIngredients MenuItemIngredient[]
   @@index([organizationId, originType])
   @@unique([id, organizationId])
   @@unique([organizationId, name])
@@ -602,14 +606,33 @@ model MenuItem {
   organizationId String
   name String
   description String?
+  category String?
   price Decimal @db.Decimal(14, 2)
   active Boolean @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   items OrderItem[]
+  ingredients MenuItemIngredient[]
   @@unique([id, organizationId])
   @@unique([organizationId, name])
+}
+
+model MenuItemIngredient {
+  id             String   @id @default(cuid())
+  organizationId String
+  menuItemId     String
+  productId      String
+  quantity       Decimal  @db.Decimal(14, 4)
+  unit           Unit
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  menuItem       MenuItem @relation(fields: [menuItemId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  product        Product  @relation(fields: [productId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  @@unique([id, organizationId])
+  @@unique([organizationId, menuItemId, productId])
+  @@index([organizationId, menuItemId])
 }
 
 model Order {
@@ -635,6 +658,7 @@ model Order {
   completedAt DateTime?
   canceledAt DateTime?
   cancellationReason String?
+  stockDeductedAt DateTime?
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   creator User @relation(fields: [createdBy, organizationId], references: [id, organizationId], onDelete: Restrict)
   customer Customer? @relation(fields: [customerId, organizationId], references: [id, organizationId], onDelete: Restrict)

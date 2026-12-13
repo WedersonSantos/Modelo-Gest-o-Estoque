@@ -50,9 +50,11 @@ function makeOrder(overrides: Partial<Record<string, unknown>> = {}) {
     status: "SENT_TO_KITCHEN",
     paymentStatus: "PENDING",
     paidAt: null,
+    stockDeductedAt: null,
     total: new Prisma.Decimal("100.00"),
     tableId: null,
     payments: [],
+    items: [],
     ...overrides,
   };
 }
@@ -79,10 +81,13 @@ beforeEach(() => {
 
 function makeTx() {
   return {
-    order: { findFirst: db.findOrder, updateMany: db.updateOrder, count: db.countUnpaidOrders },
+    order: { findFirst: db.findOrder, updateMany: db.updateOrder, update: db.updateOrder, count: db.countUnpaidOrders },
     cashSession: { findFirst: db.findSession, update: db.updateSession, create: vi.fn().mockResolvedValue(makeSession()) },
     orderPayment: { create: db.createPayment },
     diningTable: { findFirst: db.findTable, update: db.updateTable, create: db.createTable, updateMany: db.updateTable },
+    menuItemIngredient: { findMany: vi.fn().mockResolvedValue([]) },
+    stockMovement: { create: vi.fn().mockResolvedValue({}) },
+    product: { update: vi.fn().mockResolvedValue({}) },
   };
 }
 
