@@ -130,6 +130,9 @@ model Organization {
   cashSessions        CashSession[]
   orderPayments       OrderPayment[]
   menuIngredients     MenuItemIngredient[]
+  fiscalConfig        FiscalConfig?
+  fiscalEmissions     FiscalEmission[]
+  deliveryIntegrations DeliveryIntegration[]
 }
 
 model User {
@@ -155,9 +158,10 @@ model User {
   fiscalDocuments FiscalDocument[]
   entries        FinancialEntry[]
   auditLogs      AuditLog[]
-  openedSessions CashSession[] @relation("SessionOpener")
-  closedSessions CashSession[] @relation("SessionCloser")
-  orderPayments  OrderPayment[]
+  openedSessions  CashSession[] @relation("SessionOpener")
+  closedSessions  CashSession[] @relation("SessionCloser")
+  orderPayments   OrderPayment[]
+  fiscalEmissions FiscalEmission[]
   @@unique([id, organizationId])
   @@index([organizationId, active])
 }
@@ -601,6 +605,55 @@ enum OrderType {
   DELIVERY
 }
 
+enum DeliveryChannel {
+  DIRECT
+  WHATSAPP
+  IFOOD
+  RAPPI
+  AIQFOME
+  OTHER
+}
+
+enum DeliveryStatus {
+  PENDING_ACCEPTANCE
+  ACCEPTED
+  PREPARING
+  READY_FOR_DISPATCH
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELED
+}
+
+enum TaxRegime {
+  SIMPLES_NACIONAL
+  LUCRO_PRESUMIDO
+  LUCRO_REAL
+  MEI
+}
+
+enum FiscalEnvironment {
+  HOMOLOGATION
+  PRODUCTION
+}
+
+enum FiscalProvider {
+  SIMULATED
+  FOCUS_NFE
+  NUVEM_FISCAL
+}
+
+enum FiscalEmissionModel {
+  NFCE
+  NFE
+}
+
+enum FiscalEmissionStatus {
+  PENDING
+  AUTHORIZED
+  REJECTED
+  CANCELED
+}
+
 model MenuItem {
   id String @id @default(cuid())
   organizationId String
@@ -659,12 +712,23 @@ model Order {
   canceledAt DateTime?
   cancellationReason String?
   stockDeductedAt DateTime?
+  clientRequestId String?
+  offlineCreatedAt DateTime?
+  deliveryChannel DeliveryChannel?
+  externalOrderId String?
+  deliveryStatus DeliveryStatus?
+  deliveryFee Decimal @default(0) @db.Decimal(14, 2)
+  deliveryAddressSnapshot String?
+  courierName String?
+  dispatchedAt DateTime?
+  deliveredAt DateTime?
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   creator User @relation(fields: [createdBy, organizationId], references: [id, organizationId], onDelete: Restrict)
   customer Customer? @relation(fields: [customerId, organizationId], references: [id, organizationId], onDelete: Restrict)
   table DiningTable? @relation(fields: [tableId, organizationId], references: [id, organizationId], onDelete: Restrict)
   items OrderItem[]
   payments OrderPayment[]
+  fiscalEmissions FiscalEmission[]
   @@index([organizationId, customerId, createdAt])
   @@unique([id, organizationId])
   @@unique([organizationId, number])
@@ -869,4 +933,66 @@ model OrderPayment {
   @@unique([id, organizationId])
   @@index([organizationId, orderId])
   @@index([organizationId, cashSessionId])
+}
+
+model FiscalConfig {
+  id                String          @id @default(cuid())
+  organizationId    String          @unique
+  cnpj              String
+  inscricaoEstadual String?
+  regimeTributario  TaxRegime
+  environment       FiscalEnvironment @default(HOMOLOGATION)
+  provider          FiscalProvider  @default(SIMULATED)
+  nfceSeries        Int             @default(1)
+  nextNfceNumber    Int             @default(1)
+  nfeSeries         Int             @default(1)
+  nextNfeNumber     Int             @default(1)
+  defaultCfop       String          @default("5102")
+  defaultNcm        String          @default("21069090")
+  defaultCsosn      String          @default("102")
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  organization      Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+}
+
+model FiscalEmission {
+  id               String              @id @default(cuid())
+  organizationId   String
+  orderId          String
+  model            FiscalEmissionModel
+  series           Int
+  number           Int
+  status           FiscalEmissionStatus @default(PENDING)
+  accessKey        String?
+  protocol         String?
+  customerDocument String?
+  totalAmount      Decimal             @db.Decimal(14, 2)
+  payloadJson      Json
+  responseJson     Json?
+  errorMessage     String?
+  issuedById       String
+  issuedAt         DateTime            @default(now())
+  canceledAt       DateTime?
+  cancelReason     String?
+  organization     Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  order            Order               @relation(fields: [orderId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  issuedBy         User                @relation(fields: [issuedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  @@unique([id, organizationId])
+  @@unique([organizationId, model, series, number])
+  @@index([organizationId, orderId])
+  @@index([organizationId, status, issuedAt])
+}
+
+model DeliveryIntegration {
+  id                     String          @id @default(cuid())
+  organizationId         String
+  channel                DeliveryChannel
+  enabled                Boolean         @default(false)
+  webhookSecretEncrypted String?
+  label                  String?
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+  organization           Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  @@unique([id, organizationId])
+  @@unique([organizationId, channel])
 }

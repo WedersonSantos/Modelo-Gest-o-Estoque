@@ -4,13 +4,13 @@ import { z } from "zod";
 import { prisma, transaction } from "@/shared/lib/prisma";
 import { assertRole } from "@/shared/lib/permissions";
 import type { Actor } from "@/shared/types/actor";
-import { assert } from "@/shared/lib/errors";
+import { assert, DomainError } from "@/shared/lib/errors";
 import { audit } from "@/shared/lib/audit";
 import { dec, money } from "@/shared/lib/money";
 import { ORDER_ROLES,KITCHEN_ROLES,validateOrderTransition } from "./order.rules";
 const text=z.string().trim().max(500).optional();
 const menuSchema=z.object({id:z.string().optional(),name:z.string().trim().min(2).max(120),description:text,price:z.string().regex(/^\d{1,10}(\.\d{1,2})?$/).refine(v=>dec(v).gt(0),"Informe um preço maior que zero."),active:z.boolean().default(true)});
-export const createOrderSchema=z.object({type:z.enum(["TABLE","TAKEAWAY","DELIVERY"]),tableName:z.string().trim().max(60).optional(),tableId:z.string().min(1).optional(),customerName:z.string().trim().max(120).optional(),notes:text,customerId:z.string().min(1).optional(),newCustomer:customerSchema.optional(),items:z.array(z.object({menuItemId:z.string().min(1),quantity:z.coerce.number().int().min(1).max(999),notes:text})).min(1).max(100)} ).refine(d=>!(d.customerId && d.newCustomer),"Selecione ou cadastre um cliente.").refine(d=>d.type!=="TABLE"||(!!d.tableName||!!d.tableId),"Informe a mesa.");
+export const createOrderSchema=z.object({type:z.enum(["TABLE","TAKEAWAY","DELIVERY"]),tableName:z.string().trim().max(60).optional(),tableId:z.string().min(1).optional(),customerName:z.string().trim().max(120).optional(),notes:text,customerId:z.string().min(1).optional(),newCustomer:customerSchema.optional(),clientRequestId:z.string().uuid().optional(),offlineCreatedAt:z.string().datetime().optional(),items:z.array(z.object({menuItemId:z.string().min(1),quantity:z.coerce.number().int().min(1).max(999),notes:text})).min(1).max(100)} ).refine(d=>!(d.customerId && d.newCustomer),"Selecione ou cadastre um cliente.").refine(d=>d.type!=="TABLE"||(!!d.tableName||!!d.tableId),"Informe a mesa.");
 export async function saveMenuItem(actor:Actor,input:unknown){
  assertRole(actor,["OWNER","ADMIN"]);const d=menuSchema.parse(input);
  return transaction(async tx=>{
@@ -29,19 +29,29 @@ export type OrderDTO={id:string;number:number;type:string;tableName:string|null;
 export async function createOrder(actor:Actor,input:unknown){
  assertRole(actor,ORDER_ROLES);const d=createOrderSchema.parse(input);
  return transaction(async tx=>{
+  // Offline idempotency: return existing order if clientRequestId already seen
+  if(d.clientRequestId){
+   const existing=await tx.order.findFirst({where:{organizationId:actor.organizationId,clientRequestId:d.clientRequestId},include:{items:true}});
+   if(existing) return {...existing,idempotent:true,possibleCustomerDuplicates:[]};
+  }
   const customer=d.customerId ? await tx.customer.findFirst({where:{id:d.customerId,organizationId:actor.organizationId,active:true},select:customerSelect}) : d.newCustomer ? await saveCustomerInTransaction(tx,actor,d.newCustomer) : null;
   if(d.customerId) assert(customer,"Cliente não encontrado ou inativo.",404);
   const menu=await tx.menuItem.findMany({where:{organizationId:actor.organizationId,id:{in:d.items.map(i=>i.menuItemId)},active:true}});
   const items=d.items.map(i=>{const item=menu.find(m=>m.id===i.menuItemId);assert(item,"Há um item indisponível no cardápio.",409);return {...i,organizationId:actor.organizationId,name:item.name,unitPrice:item.price,totalPrice:money(item.price.mul(i.quantity))};});
   const org=await tx.organization.update({where:{id:actor.organizationId},data:{nextOrderNumber:{increment:1}},select:{nextOrderNumber:true}});
-  if(d.tableId){const tbl=await tx.diningTable.findFirst({where:{id:d.tableId,organizationId:actor.organizationId}});assert(tbl,"Mesa não encontrada.",404);}
-  const order=await tx.order.create({data:{organizationId:actor.organizationId,number:org.nextOrderNumber,type:d.type,tableName:d.type==="TABLE"?(d.tableName??null):null,tableId:d.tableId??null,customerId:customer?.id,customerName:customer?.name ?? d.customerName,notes:d.notes,createdBy:actor.userId,total:items.reduce((s,i)=>s.plus(i.totalPrice),dec(0)),},include:{items:true}});
+  // R3: Mesa conflict — check availability before creating
+  if(d.tableId){
+   const tbl=await tx.diningTable.findFirst({where:{id:d.tableId,organizationId:actor.organizationId}});
+   if(!tbl) throw new DomainError(JSON.stringify({code:"MESA_INDISPONIVEL",tableId:d.tableId,currentStatus:null}),409);
+   if(tbl.status==="RESERVED") throw new DomainError(JSON.stringify({code:"MESA_INDISPONIVEL",tableId:d.tableId,currentStatus:tbl.status}),409);
+  }
+  const order=await tx.order.create({data:{organizationId:actor.organizationId,number:org.nextOrderNumber,type:d.type,tableName:d.type==="TABLE"?(d.tableName??null):null,tableId:d.tableId??null,customerId:customer?.id,customerName:customer?.name ?? d.customerName,notes:d.notes,createdBy:actor.userId,total:items.reduce((s,i)=>s.plus(i.totalPrice),dec(0)),clientRequestId:d.clientRequestId??null,offlineCreatedAt:d.offlineCreatedAt ? new Date(d.offlineCreatedAt) : null},include:{items:true}});
   await tx.orderItem.createMany({data:items.map(i=>({...i,orderId:order.id}))});
   order.items=await tx.orderItem.findMany({where:{orderId:order.id,organizationId:actor.organizationId}});
   if(d.tableId){await tx.diningTable.updateMany({where:{id:d.tableId,organizationId:actor.organizationId},data:{status:"OCCUPIED"}});}
   await audit(tx,actor,"ORDER_CREATED","Order",order.id);
   const possibleCustomerDuplicates=d.newCustomer && customer?.phoneNormalized ? await tx.customer.findMany({where:{organizationId:actor.organizationId,phoneNormalized:customer.phoneNormalized,id:{not:customer.id}},select:{id:true,name:true},take:10}) : [];
-  return {...order,possibleCustomerDuplicates};
+  return {...order,idempotent:false,possibleCustomerDuplicates};
  });
 }
 export async function transitionOrder(actor:Actor,input:unknown){

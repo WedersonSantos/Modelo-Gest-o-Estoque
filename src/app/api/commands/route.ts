@@ -17,6 +17,8 @@ import { createCustomer,updateCustomer,setCustomerActive } from "@/modules/custo
 import { createEmployee,updateEmployee,setEmployeeActive,saveJobRole } from "@/modules/employees/employee.service";
 import { updatePublicMenuSettings } from "@/modules/menu-public/menu-public.service";
 import { saveRecipeIngredient,removeRecipeIngredient } from "@/modules/menu-public/recipe.service";
+import { saveFiscalConfig,issueFiscalEmission,cancelFiscalEmission } from "@/modules/fiscal-emission/fiscal-emission.service";
+import { saveDeliveryIntegration,rotateDeliveryWebhookSecret,createManualDeliveryOrder,transitionDeliveryStatus } from "@/modules/delivery/delivery.service";
 const commands:Record<string,(actor:Actor,input:unknown)=>Promise<unknown>>={
  createEmployee,updateEmployee,setEmployeeActive,saveJobRole,createCustomer,updateCustomer,setCustomerActive,createOrder,saveMenuItem,transitionOrder,previewFiscal,confirmFiscal,
  createProduct:(a,p)=>inventory.createProduct(a,p),updateProduct:(a,p)=>inventory.updateProduct(a,p),recordMovement:(a,p)=>inventory.recordMovement(a,p),createInventoryCount:(a,p)=>inventory.createInventoryCount(a,p),finishInventoryCount:(a,p)=>inventory.finishInventoryCount(a,p),cancelInventoryCount:(a,p)=>inventory.cancelInventoryCount(a,p),
@@ -30,6 +32,13 @@ const commands:Record<string,(actor:Actor,input:unknown)=>Promise<unknown>>={
  updatePublicMenuSettings:(a,p)=>updatePublicMenuSettings(a,p),
  saveRecipeIngredient:(a,p)=>saveRecipeIngredient(a,p),
  removeRecipeIngredient:(a,p)=>removeRecipeIngredient(a,p),
+ saveFiscalConfig:(a,p)=>saveFiscalConfig(a,p),
+ issueFiscalEmission:(a,p)=>issueFiscalEmission(a,p),
+ cancelFiscalEmission:(a,p)=>cancelFiscalEmission(a,p),
+ saveDeliveryIntegration:(a,p)=>saveDeliveryIntegration(a,p),
+ rotateDeliveryWebhookSecret:(a,p)=>rotateDeliveryWebhookSecret(a,p),
+ createManualDeliveryOrder:(a,p)=>createManualDeliveryOrder(a,p),
+ transitionDeliveryStatus:(a,p)=>transitionDeliveryStatus(a,p),
 };
 const bodySchema=z.object({command:z.string().refine(c=>Object.hasOwn(commands,c),"Ação desconhecida."),payload:z.unknown()});
 export async function POST(request:Request){try{assertSameOrigin(request);const actor=await getActor();const {command,payload}=bodySchema.parse(await readJsonBody(request,COMMAND_BODY_LIMIT));const result=await commands[command](actor,payload);return Response.json({ok:true,result});}catch(e){return errorResponse(e);}}
