@@ -124,6 +124,9 @@ model Organization {
   jobRoles            JobRole[]
   customers           Customer[]
   customerAddresses   CustomerAddress[]
+  diningTables        DiningTable[]
+  cashSessions        CashSession[]
+  orderPayments       OrderPayment[]
 }
 
 model User {
@@ -149,6 +152,9 @@ model User {
   fiscalDocuments FiscalDocument[]
   entries        FinancialEntry[]
   auditLogs      AuditLog[]
+  openedSessions CashSession[] @relation("SessionOpener")
+  closedSessions CashSession[] @relation("SessionCloser")
+  orderPayments  OrderPayment[]
   @@unique([id, organizationId])
   @@index([organizationId, active])
 }
@@ -561,6 +567,30 @@ enum CustomerOrderStatus {
   CANCELED
 }
 
+enum OrderPaymentStatus {
+  PENDING
+  PAID
+  CANCELED
+}
+
+enum DiningTableStatus {
+  FREE
+  OCCUPIED
+  RESERVED
+}
+
+enum CashSessionStatus {
+  OPEN
+  CLOSED
+}
+
+enum PaymentMethod {
+  CASH
+  CREDIT
+  DEBIT
+  PIX
+}
+
 enum OrderType {
   TABLE
   TAKEAWAY
@@ -588,11 +618,14 @@ model Order {
   number Int
   type OrderType
   tableName String?
+  tableId String?
   customerName String?
   customerId String?
   notes String?
   status CustomerOrderStatus @default(DRAFT)
+  paymentStatus OrderPaymentStatus @default(PENDING)
   total Decimal @db.Decimal(14, 2)
+  paidAt DateTime?
   createdBy String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -605,11 +638,14 @@ model Order {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   creator User @relation(fields: [createdBy, organizationId], references: [id, organizationId], onDelete: Restrict)
   customer Customer? @relation(fields: [customerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  table DiningTable? @relation(fields: [tableId, organizationId], references: [id, organizationId], onDelete: Restrict)
   items OrderItem[]
+  payments OrderPayment[]
   @@index([organizationId, customerId, createdAt])
   @@unique([id, organizationId])
   @@unique([organizationId, number])
   @@index([organizationId, status, createdAt])
+  @@index([organizationId, paymentStatus])
 }
 
 model OrderItem {
@@ -751,4 +787,62 @@ model Employee {
  @@index([organizationId, active, name])
  @@index([organizationId, jobRoleId])
  @@index([organizationId, department])
+}
+
+model DiningTable {
+  id             String            @id @default(cuid())
+  organizationId String
+  number         Int
+  label          String?
+  capacity       Int?
+  status         DiningTableStatus @default(FREE)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  orders         Order[]
+  @@unique([id, organizationId])
+  @@unique([organizationId, number])
+  @@index([organizationId, status])
+}
+
+model CashSession {
+  id              String            @id @default(cuid())
+  organizationId  String
+  openedById      String
+  closedById      String?
+  status          CashSessionStatus @default(OPEN)
+  openingBalance  Decimal           @db.Decimal(14, 2)
+  expectedBalance Decimal           @default(0) @db.Decimal(14, 2)
+  closingBalance  Decimal?          @db.Decimal(14, 2)
+  notes           String?
+  openedAt        DateTime          @default(now())
+  closedAt        DateTime?
+  organization    Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  openedBy        User              @relation("SessionOpener", fields: [openedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  closedBy        User?             @relation("SessionCloser", fields: [closedById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  payments        OrderPayment[]
+  @@unique([id, organizationId])
+  @@index([organizationId, status])
+}
+
+model OrderPayment {
+  id             String        @id @default(cuid())
+  organizationId String
+  orderId        String
+  cashSessionId  String
+  method         PaymentMethod
+  amount         Decimal       @db.Decimal(14, 2)
+  receivedAmount Decimal?      @db.Decimal(14, 2)
+  changeAmount   Decimal?      @db.Decimal(14, 2)
+  splitIndex     Int?
+  splitTotal     Int?
+  paidById       String
+  paidAt         DateTime      @default(now())
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  order          Order         @relation(fields: [orderId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  cashSession    CashSession   @relation(fields: [cashSessionId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  paidBy         User          @relation(fields: [paidById, organizationId], references: [id, organizationId], onDelete: Restrict)
+  @@unique([id, organizationId])
+  @@index([organizationId, orderId])
+  @@index([organizationId, cashSessionId])
 }

@@ -10,6 +10,9 @@ import * as finance from "@/modules/finance";
 import * as settings from "@/modules/settings";
 import { createOrder,saveMenuItem,transitionOrder } from "@/modules/orders/order.service";
 import { previewFiscal,confirmFiscal } from "@/modules/fiscal/fiscal.service";
+import { saveTable,updateTableStatus } from "@/modules/pdv/table.service";
+import { openCashSession,closeCashSession } from "@/modules/pdv/cash-session.service";
+import { payOrder } from "@/modules/pdv/payment.service";
 import { createCustomer,updateCustomer,setCustomerActive } from "@/modules/customers/customer.service";
 import { createEmployee,updateEmployee,setEmployeeActive,saveJobRole } from "@/modules/employees/employee.service";
 const commands:Record<string,(actor:Actor,input:unknown)=>Promise<unknown>>={
@@ -18,7 +21,10 @@ const commands:Record<string,(actor:Actor,input:unknown)=>Promise<unknown>>={
  createSupplier:(a,p)=>suppliers.createSupplier(a,p),updateSupplier:(a,p)=>suppliers.updateSupplier(a,p),setSupplierPrice:(a,p)=>suppliers.setSupplierPrice(a,p),
  generatePurchaseRequest:a=>purchasing.generatePurchaseRequest(a),updatePurchaseRequest:(a,p)=>purchasing.updatePurchaseRequest(a,p),createQuote:(a,p)=>purchasing.createQuote(a,p),createPurchaseOrder:(a,p)=>purchasing.createPurchaseOrder(a,p),transitionPurchaseOrder:(a,p)=>purchasing.transitionPurchaseOrder(a,p),receivePurchaseOrder:(a,p)=>purchasing.receivePurchaseOrder(a,p),
  createFinancialEntry:(a,p)=>finance.createFinancialEntry(a,p),payFinancialEntry:(a,p)=>finance.payFinancialEntry(a,p),cancelFinancialEntry:(a,p)=>finance.cancelFinancialEntry(a,p),
- createUser:(a,p)=>settings.createUser(a,p),createCategory:(a,p)=>settings.createCategory(a,p),createFinancialCategory:(a,p)=>settings.createFinancialCategory(a,p)
+ createUser:(a,p)=>settings.createUser(a,p),createCategory:(a,p)=>settings.createCategory(a,p),createFinancialCategory:(a,p)=>settings.createFinancialCategory(a,p),
+ saveTable:(a,p)=>saveTable(a,p),updateTableStatus:(a,p)=>updateTableStatus(a,p),
+ openCashSession:(a,p)=>openCashSession(a,p),closeCashSession:(a,p)=>closeCashSession(a,p),
+ payOrder:(a,p)=>payOrder(a,p),
 };
 const bodySchema=z.object({command:z.string().refine(c=>Object.hasOwn(commands,c),"Ação desconhecida."),payload:z.unknown()});
 export async function POST(request:Request){try{assertSameOrigin(request);const actor=await getActor();const {command,payload}=bodySchema.parse(await readJsonBody(request,COMMAND_BODY_LIMIT));const result=await commands[command](actor,payload);return Response.json({ok:true,result});}catch(e){return errorResponse(e);}}

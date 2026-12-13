@@ -10,4 +10,5 @@ export const financeRepository = {
   findCategory: (db: Db, organizationId: string, id: string) => db.financialCategory.findFirst({ where: { id, organizationId } }),
   createCategory: (db: Db, data: Prisma.FinancialCategoryUncheckedCreateInput) => db.financialCategory.create({ data }),
   purchaseCategory: (db: Db, organizationId: string) => db.financialCategory.upsert({ where: { organizationId_name_type: { organizationId, name: "Compras de ingredientes", type: "EXPENSE" } }, update: {}, create: { organizationId, name: "Compras de ingredientes", type: "EXPENSE" } }),
+  salesCategory: (db: Db, organizationId: string) => db.financialCategory.upsert({ where: { organizationId_name_type: { organizationId, name: "Vendas", type: "INCOME" } }, update: {}, create: { organizationId, name: "Vendas", type: "INCOME" } }),
 };
