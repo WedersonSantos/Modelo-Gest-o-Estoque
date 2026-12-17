@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Passa Prato">
+  <title>Passa Prato</title>
+  <rect width="64" height="64" rx="14" fill="#0B3324"/>
+  <path d="M12 45V17H52V39H48V21H16V45Z" fill="#F6F7F5"/>
+  <rect x="8" y="45" width="48" height="4.5" rx="1" fill="#F6F7F5"/>
+  <circle cx="38" cy="26.5" r="2.2" fill="#F6F7F5"/>
+  <path d="M28.5 37.5A9.5 9.5 0 0 1 47.5 37.5Z" fill="#F6F7F5"/>
+  <path d="M24 39.5H51L48.5 42.5H26.5Z" fill="#F6F7F5"/>
+  <polygon points="20,29.5 27.5,29.5 26.2,32 18.7,32" fill="#84CC16"/>
+  <polygon points="17,34 26,34 24.7,36.5 15.7,36.5" fill="#84CC16"/>
+</svg>

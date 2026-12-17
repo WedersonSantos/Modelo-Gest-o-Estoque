@@ -1,1 +1,1 @@
-{"name":"Passa Prato","short_name":"Passa Prato","start_url":"/pdv","scope":"/","display":"standalone","theme_color":"#0B3324","background_color":"#F6F7F5","icons":[{"src":"/icons/passa-prato.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]}
+{"name":"Passa Prato","short_name":"Passa Prato","start_url":"/pdv","scope":"/","display":"standalone","theme_color":"#0B3324","background_color":"#F6F7F5","icons":[{"src":"/favicon-192.png","sizes":"192x192","type":"image/png"},{"src":"/favicon-512.png","sizes":"512x512","type":"image/png"}]}
