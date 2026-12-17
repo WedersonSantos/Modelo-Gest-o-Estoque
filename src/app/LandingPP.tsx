@@ -336,8 +336,8 @@ export default function LandingPP() {
         <div className="lp-pp__container lp-pp__footer-inner">
           <p className="lp-pp__footer-copy">Passa Prato · Um produto da Ponto Fixo</p>
           <div className="lp-pp__footer-links">
-            <a href="https://pontofixoapp.com.br" className="lp-pp__footer-link">Ponto Fixo ERP</a>
-            <a href="https://visagix.wedersonsantos2004.workers.dev" className="lp-pp__footer-link">UpCut</a>
+            <a href="https://pontofixoapp.com.br" rel="noopener noreferrer" className="lp-pp__footer-link">Ponto Fixo ERP</a>
+            <a href="https://visagix.wedersonsantos2004.workers.dev" rel="noopener noreferrer" className="lp-pp__footer-link">UpCut</a>
             <a href="#lgpd" className="lp-pp__footer-link lp-pp__footer-link--accent">Privacidade e LGPD</a>
           </div>
         </div>
